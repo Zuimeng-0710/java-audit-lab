@@ -65,6 +65,40 @@ def discover_config(target: Path, explicit: str | None) -> Path | None:
     return None
 
 
+def _strip_comment(raw: str, number: int | None = None) -> str:
+    """Remove a trailing YAML comment, ignoring ``#`` inside quoted scalars.
+
+    A ``#`` starts a comment only at the beginning of the line or when it is
+    preceded by whitespace. An unterminated quote is reported as an error
+    instead of silently truncating the value.
+    """
+    quote: str | None = None
+    index = 0
+    while index < len(raw):
+        char = raw[index]
+        if quote == '"':
+            if char == "\\":
+                index += 2
+                continue
+            if char == '"':
+                quote = None
+        elif quote == "'":
+            if char == "'":
+                if index + 1 < len(raw) and raw[index + 1] == "'":
+                    index += 2
+                    continue
+                quote = None
+        elif char in ('"', "'"):
+            quote = char
+        elif char == "#" and (index == 0 or raw[index - 1] in " 	"):
+            return raw[:index]
+        index += 1
+    if quote is not None:
+        where = f"第 {number} 行" if number is not None else "配置文件"
+        raise ValueError(f"{where}存在未闭合的引号")
+    return raw
+
+
 def _simple_yaml(text: str) -> dict[str, Any] | list[Any]:
     """Parse the intentionally small project config format without adding a dependency.
 
@@ -77,7 +111,7 @@ def _simple_yaml(text: str) -> dict[str, Any] | list[Any]:
     # Detect top-level shape: scan for the first non-blank, non-comment line.
     first: str | None = None
     for raw in lines:
-        line = raw.split("#", 1)[0].rstrip()
+        line = _strip_comment(raw).rstrip()
         if line.strip():
             first = line.strip()
             break
@@ -89,7 +123,7 @@ def _simple_yaml(text: str) -> dict[str, Any] | list[Any]:
         items: list[Any] = []
         current: dict[str, Any] | None = None
         for number, raw in enumerate(lines, start=1):
-            line = raw.split("#", 1)[0].rstrip()
+            line = _strip_comment(raw, number).rstrip()
             if not line.strip():
                 continue
             stripped = line.strip()
@@ -128,7 +162,7 @@ def _simple_yaml(text: str) -> dict[str, Any] | list[Any]:
     result: dict[str, Any] = {}
     active_list: str | None = None
     for number, raw in enumerate(lines, start=1):
-        line = raw.split("#", 1)[0].rstrip()
+        line = _strip_comment(raw, number).rstrip()
         if not line.strip():
             continue
         stripped = line.strip()
